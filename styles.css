@@ -58,12 +58,15 @@ html {
   color: var(--color-dark-gray);
   font-family: var(--font-body);
   line-height: 1.6;
+  width: 100%;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 body {
   min-height: 100vh;
+  width: 100%;
   display: flex;
   flex-direction: column;
   overflow-x: hidden;
@@ -928,13 +931,103 @@ button, input, select {
   padding: 16px;
   display: flex;
   align-items: flex-end;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 12px;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0) 72%, rgba(0, 0, 0, 0.28) 100%);
   pointer-events: none;
 }
 
+/* Subtle Full-Screen / Back Button (bottom-left) */
+.video-fullscreen-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background-color: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: var(--color-deep-green);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.92;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+  transition: transform var(--transition-fast), background-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.video-fullscreen-btn:hover {
+  transform: scale(1.08);
+  background-color: var(--color-bright-yellow);
+  opacity: 1;
+}
+
+.video-fullscreen-btn .icon-back {
+  display: none;
+}
+
+.video-spot-card.is-fullscreen .video-fullscreen-btn {
+  width: 38px;
+  height: 38px;
+  background-color: rgba(255, 255, 255, 0.94);
+  opacity: 1;
+}
+
+.video-spot-card.is-fullscreen .video-fullscreen-btn .icon-fullscreen {
+  display: none;
+}
+
+.video-spot-card.is-fullscreen .video-fullscreen-btn .icon-back {
+  display: block;
+}
+
+/* Full-Screen Video Mode */
+body.has-video-fullscreen {
+  overflow: hidden;
+}
+
+.video-spot-card.is-fullscreen,
+.video-spot-card.is-fullscreen[data-pos] {
+  position: fixed;
+  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  aspect-ratio: auto;
+  transform: none !important;
+  will-change: auto;
+  filter: none;
+  opacity: 1;
+  pointer-events: auto;
+  border-radius: 0;
+  z-index: 9999;
+  background-color: #05130C;
+  box-shadow: none;
+  transition: none;
+}
+
+.video-spot-card.is-fullscreen.is-playing,
+.video-spot-card.is-fullscreen:hover {
+  box-shadow: none;
+}
+
+.video-spot-card.is-fullscreen .video-spot-player {
+  object-fit: contain;
+}
+
+.video-spot-card.is-fullscreen .video-spot-overlay {
+  padding: 20px 20px max(20px, env(safe-area-inset-bottom));
+}
+
 /* White Circular Play Icon Badge (bottom-right, matching reference UI) */
 .video-play-btn {
+  position: relative;
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -970,6 +1063,42 @@ button, input, select {
 
 .video-spot-card.is-playing .video-play-btn .icon-pause {
   display: block;
+}
+
+/* Video Buffering / Loading Indicator */
+.video-spot-card.is-loading .video-play-btn {
+  background-color: var(--color-bright-yellow);
+  animation: videoBtnPulse 1.2s ease-in-out infinite;
+}
+
+.video-spot-card.is-loading .video-play-btn .icon-play,
+.video-spot-card.is-loading .video-play-btn .icon-pause {
+  display: none;
+}
+
+.video-spot-card.is-loading .video-play-btn::after {
+  content: '';
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(8, 61, 36, 0.25);
+  border-top-color: var(--color-deep-green);
+  animation: videoBtnSpin 0.75s linear infinite;
+}
+
+@keyframes videoBtnSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes videoBtnPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 208, 0, 0.55), 0 4px 14px rgba(0, 0, 0, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(255, 208, 0, 0), 0 4px 14px rgba(0, 0, 0, 0.28);
+  }
 }
 
 /* Bottom Circular Arrow Buttons */
@@ -1203,6 +1332,8 @@ button, input, select {
 .footer-pitch-col {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* White Logo Image */
@@ -1257,6 +1388,7 @@ button, input, select {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  max-width: 100%;
 }
 
 .contact-item {
@@ -1264,6 +1396,8 @@ button, input, select {
   align-items: center;
   gap: 16px;
   color: #FFFFFF;
+  min-width: 0;
+  max-width: 100%;
   transition: transform var(--transition-fast);
 }
 
@@ -1292,6 +1426,8 @@ button, input, select {
 .contact-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .contact-label {
@@ -1306,11 +1442,15 @@ button, input, select {
   font-size: 1.05rem;
   font-weight: 700;
   color: #FFFFFF;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* Right Column: Floating White Form Card */
 .footer-form-col {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .floating-form-card {
@@ -1610,13 +1750,16 @@ button, input, select {
   }
 
   .footer-container {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 48px;
   }
 
   .footer-pitch-col {
     align-items: center;
     text-align: center;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .footer-description {
@@ -1625,11 +1768,29 @@ button, input, select {
   }
 
   .footer-contact-info {
-    align-items: left;
+    align-items: flex-start;
+    width: 100%;
+    padding-left: 8px;
+    text-align: left;
   }
 
   .contact-item {
+    width: 100%;
     text-align: left;
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+
+  .footer-form-col {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .floating-form-card {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
   }
 
   .marquee-wrapper.showcase-stage-wrapper {
@@ -1748,6 +1909,28 @@ button, input, select {
 
   .hero-subheadline {
     font-size: 1rem;
+  }
+
+  .conversion-footer .container {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .footer-contact-info {
+    padding-left: 6px;
+  }
+
+  .contact-item {
+    gap: 12px;
+  }
+
+  .contact-icon-bubble {
+    width: 40px;
+    height: 40px;
+  }
+
+  .contact-value {
+    font-size: 0.88rem;
   }
 
   .marquee-wrapper.showcase-stage-wrapper {

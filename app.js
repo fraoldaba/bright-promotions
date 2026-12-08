@@ -28,29 +28,94 @@ function initVideoShowcaseCarousel() {
   if (total === 0) return;
 
   let activeIndex = 0;
+  let isSectionVisible = false;
+  let prepareTimer = null;
+  let fullscreenCard = null;
+  let nativeFullscreenActive = false;
 
-  // Mark cards that have a real video source attached
+  // Mark cards that have a real video source attached & bind buffering listeners
   cards.forEach((card) => {
     const video = card.querySelector('.video-spot-player');
     if (video && (video.getAttribute('src') || video.querySelector('source[src]'))) {
       card.classList.add('has-video');
     }
+
+    if (!video) return;
+
+    const showLoadingIfWanted = () => {
+      if (card.dataset.wantPlay === 'true') {
+        card.classList.add('is-loading');
+      }
+    };
+
+    const clearLoading = () => {
+      card.classList.remove('is-loading');
+    };
+
+    video.addEventListener('loadstart', showLoadingIfWanted);
+    video.addEventListener('waiting', showLoadingIfWanted);
+    video.addEventListener('canplay', clearLoading);
+
+    video.addEventListener('playing', () => {
+      card.classList.remove('is-loading');
+      if (card.dataset.wantPlay === 'true') {
+        card.classList.add('is-playing');
+      }
+    });
+
+    const handleStop = () => {
+      card.dataset.wantPlay = 'false';
+      card.classList.remove('is-loading', 'is-playing');
+    };
+
+    video.addEventListener('pause', handleStop);
+    video.addEventListener('ended', handleStop);
+    video.addEventListener('error', handleStop, true);
   });
 
-  function pauseAllVideos(exceptIndex = -1) {
-    cards.forEach((card, idx) => {
-      if (idx === exceptIndex) return;
+  function schedulePrepareActiveVideo(card) {
+    clearTimeout(prepareTimer);
+    if (!isSectionVisible || !card) return;
+
+    // Wait briefly so rapid swiping doesn't trigger wasted metadata requests
+    prepareTimer = setTimeout(() => {
+      if (!isSectionVisible) return;
       const video = card.querySelector('.video-spot-player');
-      if (video && !video.paused) {
+      if (!video) return;
+      const hasSource = video.getAttribute('src') || video.querySelector('source[src]');
+      if (!hasSource) return;
+
+      if (video.readyState === 0 && video.preload === 'none') {
+        video.preload = 'metadata';
+      }
+    }, 350);
+  }
+
+  function pauseAndAbortOffscreen(exceptIndex = -1) {
+    cards.forEach((card, idx) => {
+      if (idx === exceptIndex || card === fullscreenCard) return;
+      card.dataset.wantPlay = 'false';
+      card.classList.remove('is-playing', 'is-loading');
+      const video = card.querySelector('.video-spot-player');
+      if (!video) return;
+
+      if (!video.paused) {
         video.pause();
       }
-      card.classList.remove('is-playing');
+
+      // Only abort if actively downloading; never call video.load() on idle cards
+      if (video.networkState === HTMLMediaElement.NETWORK_LOADING && video.readyState < 2) {
+        video.preload = 'none';
+        video.load();
+      } else if (video.readyState === 0) {
+        video.preload = 'none';
+      }
     });
   }
 
   function updateCarousel(newIndex) {
     activeIndex = (newIndex + total) % total;
-    pauseAllVideos(activeIndex);
+    pauseAndAbortOffscreen(activeIndex);
 
     cards.forEach((card, idx) => {
       let diff = (idx - activeIndex + total) % total;
@@ -60,6 +125,44 @@ function initVideoShowcaseCarousel() {
       card.setAttribute('data-pos', String(diff));
       card.setAttribute('aria-hidden', diff === 0 ? 'false' : 'true');
     });
+
+    schedulePrepareActiveVideo(cards[activeIndex]);
+  }
+
+  function startCardPlayback(card) {
+    const video = card.querySelector('.video-spot-player');
+    const hasSource = video && (video.getAttribute('src') || video.querySelector('source[src]'));
+    if (!hasSource) return;
+
+    if (!video.paused) {
+      card.dataset.wantPlay = 'true';
+      card.classList.remove('is-loading');
+      card.classList.add('is-playing');
+      return;
+    }
+
+    card.dataset.wantPlay = 'true';
+    card.classList.add('is-loading');
+    video.preload = 'auto';
+
+    video.muted = false;
+    video.play().then(() => {
+      if (card.dataset.wantPlay === 'true' && !video.paused) {
+        card.classList.remove('is-loading');
+        card.classList.add('is-playing');
+      }
+    }).catch(() => {
+      video.muted = true;
+      video.play().then(() => {
+        if (card.dataset.wantPlay === 'true' && !video.paused) {
+          card.classList.remove('is-loading');
+          card.classList.add('is-playing');
+        }
+      }).catch(() => {
+        card.dataset.wantPlay = 'false';
+        card.classList.remove('is-loading', 'is-playing');
+      });
+    });
   }
 
   function toggleCardPlayback(card) {
@@ -68,42 +171,135 @@ function initVideoShowcaseCarousel() {
     if (!hasSource) return;
 
     if (video.paused) {
-      video.muted = false;
-      video.play().then(() => {
-        card.classList.add('is-playing');
-      }).catch(() => {
-        video.muted = true;
-        video.play().then(() => {
-          card.classList.add('is-playing');
-        }).catch(() => {});
-      });
+      startCardPlayback(card);
     } else {
+      card.dataset.wantPlay = 'false';
       video.pause();
-      card.classList.remove('is-playing');
+      card.classList.remove('is-playing', 'is-loading');
     }
   }
 
-  // Card & play button clicks
+  function exitVideoFullscreen() {
+    if (!fullscreenCard) return;
+    const card = fullscreenCard;
+    const fsBtn = card.querySelector('.video-fullscreen-btn');
+
+    fullscreenCard = null;
+    nativeFullscreenActive = false;
+    card.classList.remove('is-fullscreen');
+    document.body.classList.remove('has-video-fullscreen');
+
+    if (fsBtn) {
+      fsBtn.setAttribute('aria-label', fsBtn.dataset.enterLabel || 'Play video in full screen');
+    }
+
+    if (document.fullscreenElement === card && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  function enterVideoFullscreen(card) {
+    if (!card) return;
+    if (fullscreenCard && fullscreenCard !== card) {
+      exitVideoFullscreen();
+    }
+
+    const fsBtn = card.querySelector('.video-fullscreen-btn');
+    if (fsBtn) {
+      if (!fsBtn.dataset.enterLabel) {
+        fsBtn.dataset.enterLabel = fsBtn.getAttribute('aria-label') || 'Play video in full screen';
+      }
+      fsBtn.setAttribute('aria-label', 'Exit full screen');
+    }
+
+    fullscreenCard = card;
+    nativeFullscreenActive = false;
+    card.classList.add('is-fullscreen');
+    document.body.classList.add('has-video-fullscreen');
+
+    startCardPlayback(card);
+
+    if (card.requestFullscreen && !document.fullscreenElement) {
+      card.requestFullscreen().catch(() => {});
+    }
+  }
+
+  // Only warm active video metadata once the gallery is actually in view
+  if (section && 'IntersectionObserver' in window) {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting && fullscreenCard) return;
+        isSectionVisible = entry.isIntersecting;
+        if (isSectionVisible) {
+          schedulePrepareActiveVideo(cards[activeIndex]);
+        } else {
+          clearTimeout(prepareTimer);
+          pauseAndAbortOffscreen(-1);
+        }
+      });
+    }, { rootMargin: '150px 0px' });
+
+    observer.observe(section);
+  } else {
+    isSectionVisible = true;
+  }
+
+  // Touch swipe state (prevents swipe release from firing click-to-play)
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let isSwiping = false;
+  let suppressNextClick = false;
+  let suppressTimer = null;
+
+  // Card, play button, & full-screen button clicks
   cards.forEach((card, idx) => {
     const playBtn = card.querySelector('.video-play-btn');
+    const fsBtn = card.querySelector('.video-fullscreen-btn');
 
     card.addEventListener('click', (e) => {
-      if (idx !== activeIndex) {
+      if (suppressNextClick) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.target.closest('.video-play-btn, .video-fullscreen-btn')) return;
+      if (idx !== activeIndex && card !== fullscreenCard) {
         updateCarousel(idx);
         return;
       }
-      if (e.target.closest('.video-play-btn')) return;
       toggleCardPlayback(card);
     });
 
     if (playBtn) {
       playBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (idx !== activeIndex) {
+        if (suppressNextClick) {
+          e.preventDefault();
+          return;
+        }
+        if (idx !== activeIndex && card !== fullscreenCard) {
           updateCarousel(idx);
           return;
         }
         toggleCardPlayback(card);
+      });
+    }
+
+    if (fsBtn) {
+      fsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (suppressNextClick) {
+          e.preventDefault();
+          return;
+        }
+        if (card.classList.contains('is-fullscreen')) {
+          exitVideoFullscreen();
+          return;
+        }
+        if (idx !== activeIndex) {
+          updateCarousel(idx);
+        }
+        enterVideoFullscreen(card);
       });
     }
   });
@@ -116,9 +312,10 @@ function initVideoShowcaseCarousel() {
     nextBtn.addEventListener('click', () => updateCarousel(activeIndex + 1));
   }
 
-  // Keyboard navigation
+  // Keyboard navigation & Escape to exit full screen
   if (section) {
     section.addEventListener('keydown', (e) => {
+      if (fullscreenCard) return;
       if (e.key === 'ArrowLeft') {
         updateCarousel(activeIndex - 1);
       } else if (e.key === 'ArrowRight') {
@@ -127,15 +324,47 @@ function initVideoShowcaseCarousel() {
     });
   }
 
-  // Touch swipe navigation
-  let touchStartX = 0;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && fullscreenCard) {
+      exitVideoFullscreen();
+    }
+  });
 
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement && document.fullscreenElement === fullscreenCard) {
+      nativeFullscreenActive = true;
+    } else if (!document.fullscreenElement && fullscreenCard && nativeFullscreenActive) {
+      exitVideoFullscreen();
+    }
+  });
+
+  // Touch swipe navigation
   track.addEventListener('touchstart', (e) => {
+    if (fullscreenCard) return;
     touchStartX = e.changedTouches[0].screenX;
+    touchStartY = e.changedTouches[0].screenY;
+    isSwiping = false;
+  }, { passive: true });
+
+  track.addEventListener('touchmove', (e) => {
+    if (fullscreenCard) return;
+    const dx = Math.abs(e.changedTouches[0].screenX - touchStartX);
+    const dy = Math.abs(e.changedTouches[0].screenY - touchStartY);
+    if (dx > 10 || dy > 10) {
+      isSwiping = true;
+    }
   }, { passive: true });
 
   track.addEventListener('touchend', (e) => {
+    if (fullscreenCard) return;
     const delta = e.changedTouches[0].screenX - touchStartX;
+    if (Math.abs(delta) > 40 || isSwiping) {
+      suppressNextClick = true;
+      clearTimeout(suppressTimer);
+      suppressTimer = setTimeout(() => {
+        suppressNextClick = false;
+      }, 400);
+    }
     if (Math.abs(delta) > 40) {
       updateCarousel(delta < 0 ? activeIndex + 1 : activeIndex - 1);
     }
@@ -179,7 +408,26 @@ function initSmoothScroll() {
         e.preventDefault();
         const header = document.getElementById('header');
         const headerHeight = header ? header.offsetHeight : 0;
-        const targetTop = targetEl.getBoundingClientRect().top + window.scrollY - headerHeight;
+        const isBookingTarget = targetId === '#consultation' || targetId === '#floatingFormCard';
+        const scrollTarget = isBookingTarget
+          ? (document.getElementById('floatingFormCard') || targetEl)
+          : targetEl;
+
+        const rect = scrollTarget.getBoundingClientRect();
+        const elTop = rect.top + window.scrollY;
+        const availableHeight = window.innerHeight - headerHeight;
+
+        let targetTop;
+        if (isBookingTarget) {
+          if (rect.height + 32 <= availableHeight) {
+            const verticalOffset = Math.max(16, (availableHeight - rect.height) / 2);
+            targetTop = elTop - headerHeight - verticalOffset;
+          } else {
+            targetTop = elTop - headerHeight - 16;
+          }
+        } else {
+          targetTop = elTop - headerHeight;
+        }
 
         window.scrollTo({
           top: Math.max(0, targetTop),
@@ -187,12 +435,12 @@ function initSmoothScroll() {
         });
 
         // Focus first field without scrolling away from the full booking section
-        if (targetId === '#consultation' || targetId === '#floatingFormCard') {
+        if (isBookingTarget) {
           setTimeout(() => {
             const nameInput = document.getElementById('fullName');
             if (nameInput) {
-              const rect = nameInput.getBoundingClientRect();
-              if (rect.top >= headerHeight && rect.bottom <= window.innerHeight) {
+              const inputRect = nameInput.getBoundingClientRect();
+              if (inputRect.top >= headerHeight && inputRect.bottom <= window.innerHeight) {
                 nameInput.focus({ preventScroll: true });
               }
             }
