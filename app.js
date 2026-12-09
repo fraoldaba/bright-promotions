@@ -634,7 +634,7 @@ function initFormValidation() {
     if (!isValid) return;
 
     const normalizedEmail = emailVal.toLowerCase();
-    const formattedPhone = '+251 ' + phoneInput.value.trim();
+    const formattedPhone = '+251' + rawPhone;
     const primaryGrowthPlan =
       primaryGoalSelect && primaryGoalSelect.selectedIndex >= 0
         ? primaryGoalSelect.options[primaryGoalSelect.selectedIndex].text.trim()
