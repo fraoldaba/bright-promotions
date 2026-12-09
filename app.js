@@ -460,10 +460,15 @@ function initFormValidation() {
   const resetBtn = document.getElementById('resetFormBtn');
   const successNameDisplay = document.getElementById('successNameDisplay');
   const duplicateAlert = document.getElementById('duplicateAlert');
+  const duplicateAlertTitle = document.getElementById('duplicateAlertTitle');
   const duplicateAlertText = document.getElementById('duplicateAlertText');
   const dismissAlertBtn = document.getElementById('dismissAlertBtn');
 
   if (!form) return;
+
+  // Deployed Google Apps Script Web App URL for Bright Promotions bookings sheet
+  const GOOGLE_SHEET_WEBHOOK_URL =
+    'https://script.google.com/macros/s/AKfycbxqD3dPrYFWoOAoai6P1p4ZLEbROzdIU0qeG40-uP_eAUrHAX7hw3ijEXCgBu5Yy4ekiA/exec';
 
   const STORAGE_KEY = 'bp_registered_leads_v1';
   let memoryLeads = [];
@@ -497,7 +502,10 @@ function initFormValidation() {
     }
   }
 
-  function showDuplicateAlert(message) {
+  function showFormAlert(message, title = 'Contact Details Already Registered') {
+    if (duplicateAlertTitle && title) {
+      duplicateAlertTitle.textContent = title;
+    }
     if (duplicateAlertText && message) {
       duplicateAlertText.textContent = message;
     }
@@ -513,10 +521,41 @@ function initFormValidation() {
   const nameInput = document.getElementById('fullName');
   const emailInput = document.getElementById('emailAddress');
   const phoneInput = document.getElementById('phoneNumber');
+  const primaryGoalSelect = document.getElementById('primaryGoal');
 
   const nameError = document.getElementById('nameError');
   const emailError = document.getElementById('emailError');
   const phoneError = document.getElementById('phoneError');
+
+  function handleDuplicateMatch(matchType) {
+    if (matchType === 'both') {
+      showError(emailInput, emailError, 'Already registered.');
+      showError(phoneInput, phoneError, 'Already registered.');
+      showFormAlert(
+        'These contact details are already registered. Please use another email address and phone number if you would like to submit another booking.'
+      );
+    } else if (matchType === 'email') {
+      showError(emailInput, emailError, 'This email is already registered.');
+      showFormAlert(
+        'This email address is already registered. Please use another email address if you would like to submit another booking.'
+      );
+    } else {
+      showError(phoneInput, phoneError, 'This phone number is already registered.');
+      showFormAlert(
+        'This phone number is already registered. Please use another phone number if you would like to submit another booking.'
+      );
+    }
+  }
+
+  function showBookingSuccess(nameVal) {
+    form.style.display = 'none';
+    if (successCard) {
+      successCard.style.display = 'block';
+      if (successNameDisplay) {
+        successNameDisplay.textContent = nameVal.split(' ')[0] || nameVal;
+      }
+    }
+  }
 
   // Ethiopian phone number formatting helper
   phoneInput.addEventListener('input', (e) => {
@@ -550,7 +589,7 @@ function initFormValidation() {
     hideDuplicateAlert();
   });
 
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideDuplicateAlert();
     let isValid = true;
@@ -594,35 +633,20 @@ function initFormValidation() {
 
     if (!isValid) return;
 
-    // Check for duplicate email or phone registration
     const normalizedEmail = emailVal.toLowerCase();
-    const existingLeads = getRegisteredLeads();
-    const emailMatch = existingLeads.some((lead) => lead.email === normalizedEmail);
-    const phoneMatch = existingLeads.some((lead) => lead.phone === rawPhone);
-
-    if (emailMatch || phoneMatch) {
-      if (emailMatch && phoneMatch) {
-        showError(emailInput, emailError, 'Already registered.');
-        showError(phoneInput, phoneError, 'Already registered.');
-        showDuplicateAlert(
-          'These contact details are already registered. Please do not register again, or use a different email address and phone number if you would like to submit another request.'
-        );
-      } else if (emailMatch) {
-        showError(emailInput, emailError, 'This email is already registered.');
-        showDuplicateAlert(
-          'This email address is already registered. Please do not register again, or use a different email address if you would like to fill the form again.'
-        );
-      } else {
-        showError(phoneInput, phoneError, 'This phone number is already registered.');
-        showDuplicateAlert(
-          'This phone number is already registered. Please do not register again, or use a different phone number if you would like to fill the form again.'
-        );
-      }
-      return;
-    }
+    const formattedPhone = '+251 ' + phoneInput.value.trim();
+    const primaryGrowthPlan =
+      primaryGoalSelect && primaryGoalSelect.selectedIndex >= 0
+        ? primaryGoalSelect.options[primaryGoalSelect.selectedIndex].text.trim()
+        : '';
 
     const submitBtn = document.getElementById('submitBtn');
     const originalText = submitBtn.innerHTML;
+
+    const restoreSubmitBtn = () => {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = originalText;
+    };
 
     // Button loading state
     submitBtn.disabled = true;
@@ -630,19 +654,67 @@ function initFormValidation() {
       <span>Securing your slot...</span>
     `;
 
+    if (GOOGLE_SHEET_WEBHOOK_URL) {
+      try {
+        const response = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            fullName: nameVal,
+            email: normalizedEmail,
+            phone: formattedPhone,
+            rawPhone,
+            primaryGrowthPlan
+          })
+        });
+
+        if (!response.ok) {
+          throw new Error(`Sheet webhook returned ${response.status}`);
+        }
+
+        const result = await response.json();
+        if (result && result.status === 'duplicate') {
+          handleDuplicateMatch(result.match || 'both');
+          restoreSubmitBtn();
+          return;
+        }
+
+        if (result && result.status === 'success') {
+          saveRegisteredLead(normalizedEmail, rawPhone);
+          showBookingSuccess(nameVal);
+          restoreSubmitBtn();
+          return;
+        }
+
+        throw new Error((result && result.message) || 'Unexpected response from Google Sheet');
+      } catch (err) {
+        console.error('Booking submission error:', err);
+        showFormAlert(
+          'Unable to complete your booking right now. Please try again in a moment or call us directly at 0900485704.',
+          'Submission Error'
+        );
+        restoreSubmitBtn();
+        return;
+      }
+    }
+
+    // Local fallback when Google Sheet webhook URL is not yet linked
+    const existingLeads = getRegisteredLeads();
+    const emailMatch = existingLeads.some((lead) => lead.email === normalizedEmail);
+    const phoneMatch = existingLeads.some((lead) => lead.phone === rawPhone);
+
+    if (emailMatch || phoneMatch) {
+      const matchType = emailMatch && phoneMatch ? 'both' : (emailMatch ? 'email' : 'phone');
+      handleDuplicateMatch(matchType);
+      restoreSubmitBtn();
+      return;
+    }
+
     saveRegisteredLead(normalizedEmail, rawPhone);
 
     setTimeout(() => {
-      // Show success state
-      form.style.display = 'none';
-      if (successCard) {
-        successCard.style.display = 'block';
-        if (successNameDisplay) {
-          successNameDisplay.textContent = nameVal.split(' ')[0] || nameVal;
-        }
-      }
-      submitBtn.disabled = false;
-      submitBtn.innerHTML = originalText;
+      showBookingSuccess(nameVal);
+      restoreSubmitBtn();
     }, 700);
   });
 
